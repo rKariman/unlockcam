@@ -48,7 +48,8 @@ check "--list-cameras never offers OBS/virtual cams" sh -c '! printf "%s" "$1" |
 png="$TMPHOME/settings.png"
 HOME="$TMPHOME" CFFIXED_USER_HOME="$TMPHOME" "$BIN" --render-ui "$png" >/dev/null 2>&1
 check "settings window renders"                test -s "$png"
-check "settings window is full size (1040px wide)" test "$(sips -g pixelWidth "$png" 2>/dev/null | awk '/pixelWidth/{print $2}')" = "1040"
+w=$(sips -g pixelWidth "$png" 2>/dev/null | awk '/pixelWidth/{print $2}')
+check "settings window is full width (520pt)"  test "$w" = "520" -o "$w" = "1040"   # 1x or Retina
 
 echo
 echo "$pass passed, $fail failed"

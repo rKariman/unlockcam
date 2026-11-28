@@ -43,92 +43,98 @@ GPS: 45.464211, 9.191383 (accuracy +/- 35 m)
 
 ---
 
-## Install on macOS
+## Install
 
-**Needs:** macOS 13 Ventura or newer, and the Xcode Command Line Tools:
+**Download the installer for your computer from the
+[latest release](https://github.com/rKariman/unlockcam/releases/latest):**
 
-```bash
-xcode-select --install
-```
+| | Download | Needs |
+|---|---|---|
+| 🍎 **macOS** | `UnlockCam-<version>.pkg` | macOS 13 Ventura or newer, Apple silicon or Intel |
+| 🪟 **Windows** | `UnlockCam-Setup-<version>.exe` | Windows 10 or 11, an administrator account |
 
-Then:
+After installing, the **UnlockCam window** opens. It shows whether protection is
+on, asks for camera access, and has a **QR code** you scan with your phone to get
+alerts (see [phone alerts](#set-up-phone-alerts-ntfy)). Open it again any time from
+*Applications* / *Launchpad* (Mac) or the *Start Menu* (Windows).
+
+### "Unidentified developer" / "Windows protected your PC"
+
+UnlockCam is free and open source, so its installers aren't signed with a paid
+Apple / Microsoft certificate. Your computer warns you the first time:
+
+- **macOS:** double-click the `.pkg` → *"can't be opened"* → click **Done**, then open
+  **System Settings › Privacy & Security**, scroll down and click **Open Anyway**
+  next to *UnlockCam*. (Or right-click the `.pkg` → **Open**.)
+- **Windows:** SmartScreen says *"Windows protected your PC"* → click
+  **More info** → **Run anyway**.
+
+### What the installers do
+
+**macOS** — installs `UnlockCam.app` into */Applications*, starts the background
+protection for you (it then starts by itself at every login and keeps running
+through sleep), and opens the window. Click **Allow** when macOS asks for
+**Camera** (and optionally **Location**, so alerts include where the Mac is).
+
+**Windows** — installs into *Program Files*, downloads
+[ffmpeg](https://ffmpeg.org) with `winget` if needed (used to take the photo),
+turns on Windows' logging of failed sign-ins, and creates two scheduled tasks
+(one runs on every failed sign-in, one sends alerts queued while offline). Make
+sure **Settings › Privacy & security › Camera › "Let desktop apps access your
+camera"** is on.
+
+> 🧪 **The Windows version is new.** It installs and uninstalls cleanly in
+> automated tests on Windows, but hasn't been used on many real PCs yet. If
+> something doesn't work, please [open an issue](https://github.com/rKariman/unlockcam/issues)
+> with the last lines of `C:\ProgramData\UnlockCam\UnlockCam.log`.
+
+### Uninstall
+
+- **macOS:** open UnlockCam → **Uninstall…**
+- **Windows:** *Settings › Apps › UnlockCam › Uninstall*, or **Uninstall…** in the UnlockCam window.
+
+Your photos are kept in both cases.
+
+### Where things are
+
+| | macOS | Windows |
+|---|---|---|
+| Photos | `~/Pictures/UnlockCam/` | `C:\ProgramData\UnlockCam\Photos\` |
+| Settings (`config.json`) | `~/Library/Application Support/UnlockCam/` | `C:\ProgramData\UnlockCam\` |
+| Log | `~/Library/Logs/UnlockCam.log` | `C:\ProgramData\UnlockCam\UnlockCam.log` |
+
+### Command line
+
+Everything in the window can also be done from a terminal:
+
+| | macOS (`UC=/Applications/UnlockCam.app/Contents/MacOS/UnlockCam`) | Windows (admin PowerShell, `$UC="$env:ProgramData\UnlockCam\UnlockCam.ps1"`) |
+|---|---|---|
+| Show your ntfy topic | `$UC --topic` | `& $UC -Topic` |
+| Send a test alert | `$UC --notify-test` | `& $UC -NotifyTest` |
+| List cameras in the order tried | `$UC --list-cameras` | `& $UC -ListCameras` |
+| Take a test photo | — | `& $UC -Capture Test` |
+
+### Build from source instead
+
+**macOS** (needs the Xcode Command Line Tools: `xcode-select --install`):
 
 ```bash
 git clone https://github.com/rKariman/unlockcam.git
 cd unlockcam/macos
-./install.sh
+./install.sh          # build + install to ~/Applications + start
+./package.sh          # or: build the .pkg yourself (build/UnlockCam-<version>.pkg)
 ```
 
-The installer builds the app into `~/Applications/UnlockCam.app` and starts it.
-macOS then asks for **Camera** and **Location** access — **click Allow on both**.
-(Didn't see the prompts? *System Settings › Privacy & Security › Camera* and
-*Location Services* → turn on **UnlockCam**.)
-
-It now runs forever in the background — you don't need `install.sh` again unless
-you change the code. If it's ever turned off, double-click **UnlockCam** in
-`~/Applications`.
-
-**Commands** (`UC=~/Applications/UnlockCam.app/Contents/MacOS/UnlockCam`):
-
-| | |
-|---|---|
-| `$UC --topic` | show your ntfy topic |
-| `$UC --notify-test` | send a test alert to your phone |
-| `$UC --list-cameras` | which cameras will be tried, in order |
-
-**Files:** photos in `~/Pictures/UnlockCam/`, settings in
-`~/Library/Application Support/UnlockCam/config.json`, log in
-`~/Library/Logs/UnlockCam.log`.
-
-**Uninstall:** `./uninstall.sh` (photos are kept).
-
----
-
-## Install on Windows
-
-> 🧪 **The Windows version is new and not yet widely tested.** If something
-> doesn't work, please [open an issue](https://github.com/rKariman/unlockcam/issues)
-> with the last lines of `C:\ProgramData\UnlockCam\UnlockCam.log`.
-
-**Needs:** Windows 10 or 11, a webcam, and an **administrator** account.
-[ffmpeg](https://ffmpeg.org) is installed automatically with `winget` if you don't have it.
-
-1. [Download the ZIP](https://github.com/rKariman/unlockcam/archive/refs/heads/main.zip)
-   (or `git clone`) and extract it.
-2. Open **PowerShell as administrator** (Start → type *PowerShell* → *Run as administrator*).
-3. Go to the `windows` folder and run the installer:
+**Windows** — in an **administrator** PowerShell, from the `windows` folder of the
+[ZIP](https://github.com/rKariman/unlockcam/archive/refs/heads/main.zip) or a clone:
 
 ```powershell
-cd "$HOME\Downloads\unlockcam-main\windows"
 Set-ExecutionPolicy -Scope Process Bypass -Force
-.\install.ps1
+.\install.ps1        # uninstall with .\uninstall.ps1
 ```
 
-The installer:
-- copies UnlockCam to `C:\ProgramData\UnlockCam` (locked so only admins can change it)
-- turns on Windows' logging of failed sign-ins (needed to detect them)
-- creates two scheduled tasks under *Task Scheduler › UnlockCam*: one runs on every
-  failed sign-in, one sends queued alerts (every 5 min, at startup and when a
-  network connects)
-- prints your cameras and your ntfy topic
-
-Make sure **Settings › Privacy & security › Camera › "Let desktop apps access your
-camera"** is on. For location in alerts, also turn on **Location**.
-
-**Commands** (admin PowerShell, `$UC = "$env:ProgramData\UnlockCam\UnlockCam.ps1"`):
-
-| | |
-|---|---|
-| `& $UC -Topic` | show your ntfy topic |
-| `& $UC -NotifyTest` | send a test alert to your phone |
-| `& $UC -ListCameras` | which cameras will be tried, in order |
-| `& $UC -Capture Test` | take a test photo (and send it) |
-
-**Files:** everything is in `C:\ProgramData\UnlockCam\` — `Photos\`,
-`config.json`, `UnlockCam.log`, `outbox\` (alerts waiting for internet).
-
-**Uninstall:** `.\uninstall.ps1` in an admin PowerShell (photos are kept; add
-`-DeletePhotos` to remove them too).
+To build the `.exe` yourself, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run
+`iscc windows\installer\UnlockCam.iss` (output goes to `dist\`).
 
 ---
 
@@ -139,8 +145,9 @@ no sign-up: your computer publishes to a secret **topic** (like a private channe
 name) and your phone subscribes to the same topic. UnlockCam creates a random,
 unguessable topic for you when you install it.
 
-**1. Get your topic.** The installer prints it. To see it again use the
-`--topic` (Mac) / `-Topic` (Windows) command above. It looks like
+**1. Get your topic.** It's shown in the **UnlockCam window** (on Mac there's a
+QR code: just scan it with your phone's camera and skip to step 3). From a
+terminal, use `--topic` (Mac) / `-Topic` (Windows). It looks like
 `unlockcam-3f9a1c…` (32 random characters).
 
 **2. Install the ntfy app on your phone:**
@@ -152,7 +159,8 @@ unguessable topic for you when you install it.
 leave the server as `ntfy.sh`, tap **Subscribe**. Allow notifications when asked.
 Wrong-password alerts use the **highest priority**, so they come through loud.
 
-**4. Send a test alert** with `--notify-test` / `-NotifyTest`. It should arrive in
+**4. Send a test alert** with the **Send Test Alert** button in the UnlockCam
+window (or `--notify-test` / `-NotifyTest`). It should arrive in
 a few seconds.
 
 **5. Try it for real:** lock your computer (Mac: <kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+<kbd>Q</kbd>,

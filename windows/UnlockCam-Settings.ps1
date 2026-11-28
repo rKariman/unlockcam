@@ -309,7 +309,12 @@ $form.Add_Activated({ if (-not $script:job) { Update-View } })
 # ------------------------------------------------------------- run ----------
 Update-View
 if ($RenderTo) {
-    $form.CreateControl()
+    # Child controls only get created when the window is shown, so show it off-screen.
+    $form.StartPosition = 'Manual'
+    $form.Location = New-Object System.Drawing.Point(-3000, -3000)
+    $form.ShowInTaskbar = $false
+    $form.Show()
+    for ($i = 0; $i -lt 10; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }
     $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
     $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
     $bmp.Save($RenderTo, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
