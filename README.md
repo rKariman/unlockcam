@@ -1,5 +1,6 @@
 # UnlockCam 📸
 
+[![macOS build](https://github.com/rKariman/unlockcam/actions/workflows/macos-build.yml/badge.svg)](https://github.com/rKariman/unlockcam/actions/workflows/macos-build.yml)
 [![Windows tests](https://github.com/rKariman/unlockcam/actions/workflows/windows-tests.yml/badge.svg)](https://github.com/rKariman/unlockcam/actions/workflows/windows-tests.yml)
 
 **Takes a photo of whoever types a wrong password on your computer — and sends it to your phone.**
@@ -283,17 +284,29 @@ comes up, periodically, and right after a new alert.
 
 ## Tests
 
-The Windows scripts have a test suite that runs anywhere PowerShell runs — no
-camera, admin rights or ffmpeg needed. It checks that the scripts parse, the
-camera list parsing and ranking, alert formatting, the offline queue, and the
-Task Scheduler XML the installer creates:
+Both versions are checked by GitHub Actions on every change.
+
+**macOS** — build the app and run the smoke tests (no camera, permissions or
+network needed; uses a throwaway home folder, so your real settings aren't touched):
+
+```bash
+./macos/build.sh
+./macos/tests/smoke-test.sh
+```
+
+They check the app bundle and its signature, the `--topic` and `--list-cameras`
+commands, and that the config file is created privately. CI also compiles for
+**macOS 13 on Apple silicon and Intel** to make sure nothing newer slips in.
+
+**Windows** — runs anywhere PowerShell runs (no camera, admin rights or ffmpeg
+needed). It checks that the scripts parse, the camera list parsing and ranking,
+alert formatting, the offline queue, and the Task Scheduler XML the installer creates:
 
 ```bash
 pwsh -File windows/tests/Run-Tests.ps1
 ```
 
-On Windows you can also run it with the built-in `powershell` (5.1). GitHub
-Actions runs it on Windows with both versions on every change to `windows/`.
+On Windows you can also run it with the built-in `powershell` (5.1); CI runs both.
 
 ## Use it responsibly
 

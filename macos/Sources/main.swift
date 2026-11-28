@@ -61,15 +61,20 @@ final class Camera: NSObject, AVCapturePhotoCaptureDelegate {
     ///   2. built-in cameras   3. real external webcams   4. iPhone Continuity Camera
     /// Virtual cameras (OBS, Snap Camera, …) and infrared cameras are skipped —
     /// they don't show the person's face.
-    static func rankedDevices() -> [AVCaptureDevice] {
+    /// Every video camera macOS knows about (the newer device types need macOS 14).
+    static func allDevices() -> [AVCaptureDevice] {
         let types: [AVCaptureDevice.DeviceType]
         if #available(macOS 14.0, *) {
             types = [.builtInWideAngleCamera, .external, .continuityCamera]
         } else {
             types = [.builtInWideAngleCamera, .externalUnknown]
         }
-        let all = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video,
-                                                   position: .unspecified).devices
+        return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video,
+                                                position: .unspecified).devices
+    }
+
+    static func rankedDevices() -> [AVCaptureDevice] {
+        let all = allDevices()
         let skip = try! NSRegularExpression(
             pattern: "virtual|obs|snap camera|manycam|xsplit|ndi|camtwist|mmhmm|\\bir\\b|infrared",
             options: .caseInsensitive)
@@ -378,8 +383,7 @@ func installAgent() -> Bool {
 
 if args.contains("--list-cameras") {
     let ranked = Camera.rankedDevices()
-    let all = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera],
-                                               mediaType: .video, position: .unspecified).devices
+    let all = Camera.allDevices()
     print("Cameras UnlockCam will try, in order:")
     for (i, d) in ranked.enumerated() { print("  \(i + 1). \(d.localizedName)") }
     let skipped = all.filter { d in !ranked.contains { $0.uniqueID == d.uniqueID } }

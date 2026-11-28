@@ -1,0 +1,40 @@
+name: macOS build
+
+on:
+  push:
+    paths: ['macos/**', '.github/workflows/macos-build.yml']
+  pull_request:
+    paths: ['macos/**', '.github/workflows/macos-build.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build and smoke test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Swift version
+        run: swiftc --version
+      - name: Build (warnings shown)
+        run: SHOW_WARNINGS=1 ./macos/build.sh
+      - name: Smoke tests
+        run: ./macos/tests/smoke-test.sh
+
+  oldest-macos:
+    # The README promises macOS 13 Ventura on Apple silicon and Intel Macs:
+    # make sure nothing newer than that sneaks in without an #available check.
+    name: Compiles for macOS 13 (${{ matrix.arch }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build for ${{ matrix.arch }}-apple-macos13.0
+        run: TARGET=${{ matrix.arch }}-apple-macos13.0 ./macos/build.sh
+      - name: Check architecture and minimum macOS
+        run: |
+          BIN=macos/build/UnlockCam.app/Contents/MacOS/UnlockCam
+          lipo -archs "$BIN" | grep -qx '${{ matrix.arch }}'
+          vtool -show-build "$BIN" | grep -E 'minos +13\.0'
