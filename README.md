@@ -1,5 +1,7 @@
 # UnlockCam 📸
 
+[![Windows tests](https://github.com/rKariman/unlockcam/actions/workflows/windows-tests.yml/badge.svg)](https://github.com/rKariman/unlockcam/actions/workflows/windows-tests.yml)
+
 **Takes a photo of whoever types a wrong password on your computer — and sends it to your phone.**
 
 Works on **macOS** and **Windows**. UnlockCam runs quietly in the background.
@@ -278,6 +280,20 @@ the `outbox` folder.
 
 **Both:** alerts go into an on-disk **outbox** that's flushed when the network
 comes up, periodically, and right after a new alert.
+
+## Tests
+
+The Windows scripts have a test suite that runs anywhere PowerShell runs — no
+camera, admin rights or ffmpeg needed. It checks that the scripts parse, the
+camera list parsing and ranking, alert formatting, the offline queue, and the
+Task Scheduler XML the installer creates:
+
+```bash
+pwsh -File windows/tests/Run-Tests.ps1
+```
+
+On Windows you can also run it with the built-in `powershell` (5.1). GitHub
+Actions runs it on Windows with both versions on every change to `windows/`.
 
 ## Use it responsibly
 
