@@ -415,32 +415,13 @@ if args.contains("--register") {
     exit(0)
 }
 
-// Opened by double-click (no flags): make sure the background agent is
-// installed and running, show its status, and quit.
-if !args.contains("--agent") && !args.contains("--test") && !args.contains("--notify-test") && !args.contains("--topic") && !args.contains("--list-cameras") {
-    app.setActivationPolicy(.regular)
-    let ok = installAgent()
-    let alert = NSAlert()
-    if ok {
-        alert.messageText = "UnlockCam is active"
-        alert.informativeText = """
-        It runs in the background, starts by itself at every login and keeps \
-        running through sleep. Wrong-password photos are sent to your phone.
+if let i = args.firstIndex(of: "--render-ui"), i + 1 < args.count {
+    renderSettingsUI(to: args[i + 1])
+}
 
-        Photos: ~/Pictures/UnlockCam
-        """
-    } else {
-        alert.messageText = "UnlockCam could not start"
-        alert.informativeText = "See ~/Library/Logs/UnlockCam.log"
-    }
-    alert.addButton(withTitle: "OK")
-    alert.addButton(withTitle: "Open Photos Folder")
-    NSApp.activate(ignoringOtherApps: true)
-    if alert.runModal() == .alertSecondButtonReturn {
-        try? FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(outputDir)
-    }
-    exit(0)
+// Opened by the user (no flags): turn protection on and show the settings window.
+if !args.contains("--agent") && !args.contains("--test") && !args.contains("--notify-test") && !args.contains("--topic") && !args.contains("--list-cameras") {
+    runSettingsUI()
 }
 
 // ---- Background agent ----

@@ -1,0 +1,46 @@
+name: Release
+
+# Push a tag like v1.2.0 to build both installers and publish a GitHub Release.
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: version
+    uses: ./.github/workflows/macos-build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  windows:
+    needs: version
+    uses: ./.github/workflows/windows-tests.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  publish:
+    needs: [version, macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=${{ needs.version.outputs.version }}
+          gh release create "v$V" --repo "$GITHUB_REPOSITORY" --title "UnlockCam $V" --generate-notes \
+            artifacts/UnlockCam-macOS/macos/build/UnlockCam-$V.pkg \
+            artifacts/UnlockCam-Windows/dist/UnlockCam-Setup-$V.exe

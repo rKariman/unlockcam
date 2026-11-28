@@ -1,15 +1,18 @@
-name: Windows tests
+name: Windows
 
 on:
   push:
-    paths: ['windows/**', '.github/workflows/windows-tests.yml']
+    paths: ['windows/**', 'LICENSE', '.github/workflows/windows-tests.yml']
   pull_request:
-    paths: ['windows/**', '.github/workflows/windows-tests.yml']
+    paths: ['windows/**', 'LICENSE', '.github/workflows/windows-tests.yml']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version: { type: string, required: true }
 
 jobs:
   test:
-    name: ${{ matrix.name }}
+    name: Tests (${{ matrix.name }})
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -26,3 +29,71 @@ jobs:
       - uses: actions/checkout@v5
       - name: Run tests
         run: ./windows/tests/Run-Tests.ps1
+
+  installer:
+    name: Installer (.exe) - build, install, uninstall
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v5
+      - name: Version
+        id: v
+        run: |
+          $v = '${{ inputs.version }}'
+          if (-not $v) { $v = "1.0.0-dev.$('${{ github.sha }}'.Substring(0,7))" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Tools (Inno Setup, ffmpeg)
+        run: choco install innosetup ffmpeg -y --no-progress
+      - name: Build installer
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=${{ steps.v.outputs.version }}" windows\installer\UnlockCam.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem dist
+      - name: Install silently
+        run: |
+          $exe = Get-ChildItem dist\UnlockCam-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process $exe.FullName -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log' -Wait -PassThru
+          "installer exit code: $($p.ExitCode)"
+          Get-Content "$env:ProgramFiles\UnlockCam\install.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode) { exit 1 }
+      - name: Check what got installed
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = "$env:ProgramData\UnlockCam"
+          foreach ($f in 'UnlockCam.ps1','UnlockCam-Settings.ps1','config.json','bin\ffmpeg.exe','UnlockCam.ico') {
+            if (-not (Test-Path "$root\$f")) { throw "missing $f" }; "ok  $f"
+          }
+          $tasks = Get-ScheduledTask -TaskPath '\UnlockCam\'
+          $tasks | Format-Table TaskName, State
+          if ($tasks.Count -ne 2) { throw 'expected 2 scheduled tasks' }
+          $audit = auditpol /get /subcategory:'{0CCE9215-69AE-11D9-BED3-505054503030}' /r | ConvertFrom-Csv
+          "audit: $($audit.'Inclusion Setting')"
+          if ($audit.'Inclusion Setting' -notmatch 'Failure') { throw 'failed sign-in auditing is off' }
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\UnlockCam.lnk")) { throw 'no Start Menu shortcut' }
+          "ok  Start Menu shortcut"
+          $topic = & "$root\UnlockCam.ps1" -Topic | Out-String
+          if ($topic -notmatch 'unlockcam-[0-9a-f]{32}') { throw 'no topic' }
+          "ok  ntfy topic generated"
+          & "$root\UnlockCam.ps1" -ListCameras
+      - name: Screenshot of the settings window
+        run: |
+          & "$env:ProgramData\UnlockCam\UnlockCam-Settings.ps1" -RenderTo "$pwd\windows-settings.png"
+          if (-not (Test-Path windows-settings.png)) { exit 1 }
+      - name: Uninstall silently
+        run: |
+          $p = Start-Process "$env:ProgramFiles\UnlockCam\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          Start-Sleep 3
+          if (Get-ScheduledTask -TaskPath '\UnlockCam\' -ErrorAction SilentlyContinue) { throw 'tasks still there' }
+          if (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\UnlockCam.lnk") { throw 'shortcut still there' }
+          if (Test-Path "$env:ProgramFiles\UnlockCam\UnlockCam.ps1") { throw 'program files still there' }
+          "uninstalled cleanly"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: UnlockCam-Windows
+          path: |
+            dist/UnlockCam-Setup-*.exe
+            windows-settings.png
+            setup.log

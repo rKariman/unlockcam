@@ -4,7 +4,11 @@
   Run from an ADMIN PowerShell in this folder:
       Set-ExecutionPolicy -Scope Process Bypass -Force; .\install.ps1
   Safe to run again (keeps your ntfy topic and photos).
+
+  The .exe installer runs it as:  install.ps1 -LogFile <path>
+  (writes everything to the log and exits with 1 on failure).
 #>
+param([string] $LogFile)
 $ErrorActionPreference = 'Stop'
 $Root   = Join-Path $env:ProgramData 'UnlockCam'
 $Bin    = Join-Path $Root 'bin'
@@ -13,10 +17,20 @@ $Config = Join-Path $Root 'config.json'
 
 function Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
 
+if ($LogFile) { Start-Transcript -Path $LogFile -Force | Out-Null }
+trap {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    if ($LogFile) { Stop-Transcript | Out-Null }
+    exit 1
+}
+
 # ------------------------------------------------------------ files ----------
 Step 'Installing files'
 New-Item -ItemType Directory -Force -Path $Root, $Bin, (Join-Path $Root 'Photos'), (Join-Path $Root 'outbox') | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'UnlockCam.ps1') $Script -Force
+Copy-Item (Join-Path $PSScriptRoot 'UnlockCam-Settings.ps1') (Join-Path $Root 'UnlockCam-Settings.ps1') -Force
+$ico = @((Join-Path $PSScriptRoot 'assets\UnlockCam.ico'), (Join-Path $PSScriptRoot 'UnlockCam.ico')) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($ico) { Copy-Item $ico (Join-Path $Root 'UnlockCam.ico') -Force }
 
 # The script runs as SYSTEM, so ordinary users must not be able to change it:
 # admins/SYSTEM full control, everyone else read-only.
@@ -43,6 +57,12 @@ if (-not $ffPath) {
     $ffPath = $ff.Source
     $item = Get-Item $ffPath
     if ($item.LinkType -and $item.Target) { $ffPath = @($item.Target)[0] }   # winget creates a symlink
+}
+# Chocolatey's "ffmpeg.exe" is a small launcher that breaks when copied: use the real one.
+if ($ffPath -match 'chocolatey\\bin') {
+    $real = Get-ChildItem (Join-Path (Split-Path (Split-Path $ffPath)) 'lib') -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue |
+            Where-Object FullName -notmatch '\\shims?\\' | Select-Object -First 1
+    if ($real) { $ffPath = $real.FullName }
 }
 # SYSTEM can't see per-user installs, so keep a private copy.
 Copy-Item $ffPath (Join-Path $Bin 'ffmpeg.exe') -Force
@@ -110,6 +130,17 @@ $flushTriggers = @"
 Register-ScheduledTask -TaskName 'UnlockCam - Send queued alerts' -TaskPath '\UnlockCam\' -Force `
     -Xml (New-TaskXml $flushTriggers '-Flush' 'IgnoreNew') | Out-Null
 
+# ------------------------------------------------------------ shortcut -------
+Step 'Adding UnlockCam to the Start Menu'
+$lnk = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\UnlockCam.lnk'
+$sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+$sc.TargetPath = $ps
+$sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $Root 'UnlockCam-Settings.ps1')`""
+$sc.IconLocation = (Join-Path $Root 'UnlockCam.ico')
+$sc.Description = 'UnlockCam settings'
+$sc.WindowStyle = 7   # minimized: no console flash
+$sc.Save()
+
 # ------------------------------------------------------------ done -----------
 Step 'Cameras'
 & $Script -ListCameras
@@ -128,3 +159,6 @@ Next:
 
 Photos: $Root\Photos      Log: $Root\UnlockCam.log
 "@
+
+if ($LogFile) { Stop-Transcript | Out-Null }
+exit 0

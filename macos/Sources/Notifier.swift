@@ -34,11 +34,16 @@ struct NotifyConfig: Codable {
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         let c = NotifyConfig(server: "https://ntfy.sh",
                              topic: "unlockcam-" + bytes.map { String(format: "%02x", $0) }.joined())
+        c.save()
+        return c
+    }
+
+    func save() {
+        let url = supportDir.appendingPathComponent("config.json")
         try? FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? enc.encode(c).write(to: url)
+        try? enc.encode(self).write(to: url, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        return c
     }
 }
 
@@ -65,8 +70,8 @@ final class Notifier: NSObject, CLLocationManagerDelegate {
         try? FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
     }
 
-    func start() {
-        // Location (Wi-Fi based on a Mac). Must be set up on the main thread.
+    /// Starts location updates (Wi-Fi based on a Mac). Safe to call more than once.
+    func prepareLocation() {
         DispatchQueue.main.async {
             self.location.delegate = self
             self.location.desiredAccuracy = kCLLocationAccuracyBest
@@ -74,6 +79,10 @@ final class Notifier: NSObject, CLLocationManagerDelegate {
             self.location.requestAlwaysAuthorization()
             self.location.startUpdatingLocation()
         }
+    }
+
+    func start() {
+        prepareLocation()
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             let nowOnline = path.status == .satisfied

@@ -45,6 +45,11 @@ check "--list-cameras prints the camera order" contains "$cams" 'Cameras UnlockC
 tried=$(awk '/will try/{f=1;next} /^Skipped/{f=0} f' <<< "$cams")
 check "--list-cameras never offers OBS/virtual cams" sh -c '! printf "%s" "$1" | grep -qiE "virtual|obs"' _ "$tried"
 
+png="$TMPHOME/settings.png"
+HOME="$TMPHOME" CFFIXED_USER_HOME="$TMPHOME" "$BIN" --render-ui "$png" >/dev/null 2>&1
+check "settings window renders"                test -s "$png"
+check "settings window is full size (1040px wide)" test "$(sips -g pixelWidth "$png" 2>/dev/null | awk '/pixelWidth/{print $2}')" = "1040"
+
 echo
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

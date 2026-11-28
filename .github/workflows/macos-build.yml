@@ -2,10 +2,13 @@ name: macOS build
 
 on:
   push:
-    paths: ['macos/**', '.github/workflows/macos-build.yml']
+    paths: ['macos/**', 'LICENSE', '.github/workflows/macos-build.yml']
   pull_request:
-    paths: ['macos/**', '.github/workflows/macos-build.yml']
+    paths: ['macos/**', 'LICENSE', '.github/workflows/macos-build.yml']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version: { type: string, required: true }
 
 jobs:
   build:
@@ -38,3 +41,41 @@ jobs:
           BIN=macos/build/UnlockCam.app/Contents/MacOS/UnlockCam
           lipo -archs "$BIN" | grep -qx '${{ matrix.arch }}'
           vtool -show-build "$BIN" | grep -E 'minos +13\.0'
+
+  package:
+    name: Installer (.pkg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Version
+        id: v
+        run: |
+          V="${{ inputs.version }}"
+          [ -n "$V" ] || V="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' macos/Info.plist)-dev.${GITHUB_SHA::7}"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - name: Build universal .pkg
+        run: VERSION='${{ steps.v.outputs.version }}' ./macos/package.sh
+      - name: Inspect the package
+        run: |
+          PKG=macos/build/UnlockCam-${{ steps.v.outputs.version }}.pkg
+          X=$(mktemp -d)/x; pkgutil --expand-full "$PKG" "$X"
+          APP="$X/UnlockCam-component.pkg/Payload/Applications/UnlockCam.app"
+          test -z "$(find "$X" -name '._*')"                              # no metadata junk
+          codesign --verify --strict --deep "$APP"                         # signature intact
+          lipo -archs "$APP/Contents/MacOS/UnlockCam" | grep -q 'x86_64 arm64'
+          test -x "$X/UnlockCam-component.pkg/Scripts/postinstall"
+      - name: Install it for real
+        run: |
+          sudo installer -pkg macos/build/UnlockCam-${{ steps.v.outputs.version }}.pkg -target /
+          test -d /Applications/UnlockCam.app
+          sleep 5
+          launchctl print gui/$(id -u)/io.github.rkariman.unlockcam | grep -E 'state = '
+          /Applications/UnlockCam.app/Contents/MacOS/UnlockCam --topic | grep -E 'unlockcam-[0-9a-f]{32}'
+      - name: Screenshot of the settings window
+        run: /Applications/UnlockCam.app/Contents/MacOS/UnlockCam --render-ui macos-settings.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UnlockCam-macOS
+          path: |
+            macos/build/UnlockCam-*.pkg
+            macos-settings.png

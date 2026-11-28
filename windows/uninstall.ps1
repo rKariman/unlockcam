@@ -13,6 +13,8 @@ try {   # remove the now-empty "UnlockCam" folder from Task Scheduler
     $svc.GetFolder('\').DeleteFolder('UnlockCam', 0)
 } catch {}
 
+Remove-Item (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\UnlockCam.lnk') -Force -ErrorAction SilentlyContinue
+
 if (Test-Path $Root) {
     if ($DeletePhotos) {
         Remove-Item $Root -Recurse -Force

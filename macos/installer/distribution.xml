@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>UnlockCam</title>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <license file="LICENSE.txt"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check>
+        <allowed-os-versions><os-version min="13.0"/></allowed-os-versions>
+    </volume-check>
+    <choices-outline><line choice="default"><line choice="app"/></line></choices-outline>
+    <choice id="default"/>
+    <choice id="app" visible="false"><pkg-ref id="io.github.rkariman.unlockcam.pkg"/></choice>
+    <pkg-ref id="io.github.rkariman.unlockcam.pkg" version="__VERSION__" onConclusion="none">UnlockCam-component.pkg</pkg-ref>
+</installer-gui-script>

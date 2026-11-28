@@ -1,0 +1,21 @@
+#!/bin/sh
+# Runs as root after the .pkg installs /Applications/UnlockCam.app:
+# turns protection on for the logged-in user and opens the settings window.
+APP="/Applications/UnlockCam.app"
+LABEL="io.github.rkariman.unlockcam"
+
+USER_NAME=$(stat -f%Su /dev/console)
+if [ -z "$USER_NAME" ] || [ "$USER_NAME" = "root" ] || [ "$USER_NAME" = "loginwindow" ]; then
+  exit 0   # nobody logged in (e.g. installed remotely) - it starts when the app is opened
+fi
+USER_ID=$(id -u "$USER_NAME")
+as_user() { launchctl asuser "$USER_ID" sudo -u "$USER_NAME" "$@"; }
+
+# Stop any running copy (older version, or one built with install.sh).
+as_user launchctl bootout "gui/$USER_ID/$LABEL" 2>/dev/null || true
+OLD="/Users/$USER_NAME/Applications/UnlockCam.app"
+[ -d "$OLD" ] && rm -rf "$OLD"
+
+as_user "$APP/Contents/MacOS/UnlockCam" --register
+as_user open "$APP"
+exit 0
