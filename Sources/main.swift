@@ -1,0 +1,445 @@
+// UnlockCam — snaps a webcam photo whenever this Mac is unlocked / logged in,
+// and (best effort) when a wrong password is typed on the lock screen.
+// Photos are stamped with date, time, event, user and computer name and saved
+// to ~/Pictures/UnlockCam, with a running index in captures.csv.
+
+import AppKit
+import AVFoundation
+import CoreGraphics
+import Foundation
+
+// MARK: - Config
+
+let outputDir = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Pictures/UnlockCam", isDirectory: true)
+let warmUpSeconds: Double = 1.2   // let exposure/white balance settle
+let cooldown: Double = 1.5        // same event type within this window = one photo
+
+func log(_ s: String) {
+    let f = ISO8601DateFormatter()
+    FileHandle.standardError.write("[\(f.string(from: Date()))] \(s)\n".data(using: .utf8)!)
+}
+
+// MARK: - Camera
+
+final class Camera: NSObject, AVCapturePhotoCaptureDelegate {
+    private let queue = DispatchQueue(label: "unlockcam.camera")
+    private var busy = false
+    private var generation = 0                       // invalidates stale timers/callbacks
+    private var lastShot: [String: Date] = [:]       // per event type
+    private var pending: [(String, Date)] = []       // events that arrived while busy
+    private var session: AVCaptureSession?
+    private var currentOutput: AVCapturePhotoOutput?
+    private var currentEvent: (String, Date)?
+
+    func requestAccess() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: log("camera access: authorized")
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { ok in log("camera access granted: \(ok)") }
+        default:
+            log("camera access DENIED — enable UnlockCam in System Settings › Privacy & Security › Camera")
+        }
+    }
+
+    func snap(event: String) {
+        let when = Date()
+        queue.async {
+            if let last = self.lastShot[event], when.timeIntervalSince(last) < cooldown { return }
+            self.lastShot[event] = when
+            if self.busy {
+                // Don't drop it — shoot right after the current photo.
+                if !self.pending.contains(where: { $0.0 == event }) { self.pending.append((event, when)) }
+                return
+            }
+            self.start(event: event, at: when)
+        }
+    }
+
+    private func pickDevice() -> AVCaptureDevice? {
+        // Prefer the built-in camera over virtual ones (OBS etc.)
+        let types: [AVCaptureDevice.DeviceType]
+        if #available(macOS 14.0, *) {
+            types = [.builtInWideAngleCamera, .external, .continuityCamera]
+        } else {
+            types = [.builtInWideAngleCamera]
+        }
+        let devices = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video,
+                                                       position: .unspecified).devices
+        return devices.first(where: { $0.deviceType == .builtInWideAngleCamera })
+            ?? devices.first ?? AVCaptureDevice.default(for: .video)
+    }
+
+    private func start(event: String, at when: Date) {
+        busy = true
+        generation += 1
+        let gen = generation
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+            log("skip \(event): no camera permission"); finish(gen); return
+        }
+        guard let device = pickDevice(), let input = try? AVCaptureDeviceInput(device: device) else {
+            log("skip \(event): no camera available"); finish(gen); return
+        }
+        let s = AVCaptureSession()
+        s.sessionPreset = .photo
+        let out = AVCapturePhotoOutput()
+        guard s.canAddInput(input), s.canAddOutput(out) else {
+            log("skip \(event): cannot configure session"); finish(gen); return
+        }
+        s.addInput(input); s.addOutput(out)
+        session = s; currentOutput = out; currentEvent = (event, when)
+        s.startRunning()
+        queue.asyncAfter(deadline: .now() + warmUpSeconds) {
+            guard gen == self.generation else { return }
+            out.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
+        }
+        // Safety net: never leave the camera on (only affects THIS capture).
+        queue.asyncAfter(deadline: .now() + 10) {
+            if gen == self.generation && self.busy { log("timeout (\(event))"); self.finish(gen) }
+        }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto,
+                     error: Error?) {
+        queue.async {
+            guard output === self.currentOutput else { return }   // stale callback
+            let gen = self.generation
+            defer { self.finish(gen) }
+            if let error { log("capture error: \(error)"); return }
+            guard let (event, when) = self.currentEvent,
+                  let cg = photo.cgImageRepresentation() else { return }
+            save(stamp(cg, event: event, when: when), event: event, when: when)
+        }
+    }
+
+    private func finish(_ gen: Int) {
+        guard gen == generation, busy else { return }
+        session?.stopRunning()
+        session = nil; currentOutput = nil; currentEvent = nil; busy = false
+        if !pending.isEmpty {
+            let (event, when) = pending.removeFirst()
+            start(event: event, at: when)   // stamped with the time the event happened
+        }
+    }
+}
+
+// MARK: - Stamping & saving
+
+let hostName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+let userName = NSFullUserName()
+
+func stamp(_ img: CGImage, event: String, when: Date) -> CGImage {
+    let w = img.width, h = img.height
+    guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return img }
+    ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+    let df = DateFormatter()
+    df.dateFormat = "EEEE d MMMM yyyy  HH:mm:ss zzz"
+    let line1 = df.string(from: when)
+    let line2 = "\(eventLabel(event))  ·  \(userName)  ·  \(hostName)"
+
+    let fontSize = CGFloat(h) / 26
+    let barH = fontSize * 3.2
+    ctx.setFillColor(CGColor(gray: 0, alpha: 0.6))
+    ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(w), height: barH))
+
+    let ns = NSGraphicsContext(cgContext: ctx, flipped: false)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = ns
+    let big: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold),
+        .foregroundColor: NSColor.white]
+    let small: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: fontSize * 0.75, weight: .regular),
+        .foregroundColor: event == "failed" ? NSColor.systemRed : NSColor(white: 0.85, alpha: 1)]
+    let pad = fontSize * 0.6
+    (line1 as NSString).draw(at: NSPoint(x: pad, y: barH - pad - fontSize * 1.1), withAttributes: big)
+    (line2 as NSString).draw(at: NSPoint(x: pad, y: pad * 0.8), withAttributes: small)
+    NSGraphicsContext.restoreGraphicsState()
+    return ctx.makeImage() ?? img
+}
+
+func eventLabel(_ e: String) -> String {
+    switch e {
+    case "unlock": return "Screen unlocked"
+    case "login": return "Logged in"
+    case "failed": return "⚠ WRONG PASSWORD ATTEMPT"
+    case "test": return "Test capture"
+    default: return e
+    }
+}
+
+// Photos are written first to the app's own folder (Application Support), which
+// macOS never blocks — even while the screen is locked. The phone alert is sent
+// from there. A copy then goes to ~/Pictures/UnlockCam; if macOS refuses that
+// (it can while locked), the copy is retried after unlock and every minute.
+let captureStore = supportDir.appendingPathComponent("captures", isDirectory: true)
+var pendingMirror: [(name: String, event: String, when: Date)] = []
+let mirrorQueue = DispatchQueue(label: "unlockcam.mirror")
+
+func save(_ img: CGImage, event: String, when: Date) {
+    try? FileManager.default.createDirectory(at: captureStore, withIntermediateDirectories: true)
+    let df = DateFormatter()
+    df.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+    let name = "\(df.string(from: when))_\(event).jpg"
+    let rep = NSBitmapImageRep(cgImage: img)
+    guard let data = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else { return }
+    let stored = captureStore.appendingPathComponent(name)
+    do {
+        try data.write(to: stored)
+        if event == "failed" { notifier.enqueue(event: event, time: when, photo: stored) }
+    } catch {
+        log("store write failed: \(error) — sending alert from memory")
+        if event == "failed" { notifier.sendNow(event: event, time: when, photo: data, name: name) }
+        return
+    }
+    mirrorQueue.async { pendingMirror.append((name, event, when)); mirrorPending() }
+}
+
+func mirrorPending() {
+    guard !pendingMirror.isEmpty else { return }
+    try? FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+    var left: [(name: String, event: String, when: Date)] = []
+    for item in pendingMirror {
+        let src = captureStore.appendingPathComponent(item.name)
+        let dst = outputDir.appendingPathComponent(item.name)
+        do {
+            if !FileManager.default.fileExists(atPath: dst.path) {
+                try FileManager.default.copyItem(at: src, to: dst)
+            }
+            let csv = outputDir.appendingPathComponent("captures.csv")
+            let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime]
+            if !FileManager.default.fileExists(atPath: csv.path) {
+                try "timestamp,event,file\n".write(to: csv, atomically: true, encoding: .utf8)
+            }
+            let fh = try FileHandle(forWritingTo: csv)
+            fh.seekToEndOfFile()
+            fh.write("\(iso.string(from: item.when)),\(item.event),\(item.name)\n".data(using: .utf8)!)
+            fh.closeFile()
+            log("saved \(dst.path)")
+        } catch {
+            left.append(item)
+        }
+    }
+    if !left.isEmpty { log("\(left.count) photo(s) waiting to be copied to Pictures (will retry)") }
+    pendingMirror = left
+}
+
+func retryMirror() { mirrorQueue.async { mirrorPending() } }
+
+// MARK: - Failed-password watcher (best effort, reads the unified log)
+
+final class FailedAttemptWatcher {
+    private var proc: Process?
+    let onFail: () -> Void
+    init(onFail: @escaping () -> Void) { self.onFail = onFail }
+
+    // loginwindow logs this exactly when the lock screen rejects a password.
+    // (opendirectoryd's "authentication failed" also fires on lock and during
+    // normal unlocks, so it gives false positives and is deliberately ignored.)
+    // Each rejection logs this twice ("enter…" and "show…") — the camera's
+    // per-event cooldown collapses them into one photo.
+    private let needles = ["authfailwithmessage"]
+
+    // Kill `log stream` watchers left behind by earlier UnlockCam runs.
+    static func killOrphans() {
+        let k = Process()
+        k.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        k.arguments = ["-f", "log stream --style compact --predicate process == \"loginwindow\" AND eventMessage CONTAINS\\[c\\] \"authFailWithMessage\""]
+        try? k.run(); k.waitUntilExit()
+    }
+
+    // Restart the stream (used after wake, in case it stalled during sleep).
+    func restart() {
+        if let p = proc, p.isRunning { p.terminate() }   // terminationHandler starts a fresh one
+        else { start() }
+    }
+
+    func stop() { proc?.terminationHandler = nil; proc?.terminate() }
+
+    func start() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/log")
+        p.arguments = ["stream", "--style", "compact", "--predicate",
+                       "process == \"loginwindow\" AND eventMessage CONTAINS[c] \"authFailWithMessage\""]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        var buffer = Data()
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] fh in
+            guard let self else { return }
+            buffer.append(fh.availableData)
+            while let nl = buffer.firstIndex(of: 0x0A) {
+                let line = String(decoding: buffer[..<nl], as: UTF8.self).lowercased()
+                buffer.removeSubrange(...nl)
+                if ProcessInfo.processInfo.environment["UNLOCKCAM_DEBUG"] != nil { log("logline: \(line)") }
+                if line.hasPrefix("filtering the log data") { continue }   // log stream's own header
+                if self.needles.contains(where: { line.contains($0) }) {
+                    log("failed attempt detected: \(line.prefix(160))")
+                    self.onFail()
+                }
+            }
+        }
+        p.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.start() } // restart if it dies
+        }
+        do { try p.run(); proc = p } catch { log("log stream failed: \(error)") }
+    }
+}
+
+var signalSources: [DispatchSourceSignal] = []
+
+// MARK: - Main
+
+
+let args = CommandLine.arguments
+let app = NSApplication.shared
+
+// Installs the classic per-user LaunchAgent: launchd starts the agent at every
+// login and restarts it if it ever exits. Safe to call repeatedly.
+let agentLabel = "io.github.rkariman.unlockcam"
+let agentPlistURL = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/LaunchAgents/\(agentLabel).plist")
+
+@discardableResult
+func launchctl(_ a: [String]) -> Int32 {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    p.arguments = a
+    p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+    try? p.run(); p.waitUntilExit()
+    return p.terminationStatus
+}
+
+func installAgent() -> Bool {
+    let exe = Bundle.main.executablePath ?? CommandLine.arguments[0]
+    let plist: [String: Any] = [
+        "Label": agentLabel,
+        "ProgramArguments": [exe, "--agent"],
+        "RunAtLoad": true,
+        "KeepAlive": true,
+        "ProcessType": "Interactive",
+    ]
+    try? FileManager.default.createDirectory(at: agentPlistURL.deletingLastPathComponent(),
+                                             withIntermediateDirectories: true)
+    guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
+          (try? data.write(to: agentPlistURL)) != nil else { return false }
+    let domain = "gui/\(getuid())"
+    if launchctl(["print", "\(domain)/\(agentLabel)"]) == 0 { return true }   // already running
+    return launchctl(["bootstrap", domain, agentPlistURL.path]) == 0
+}
+
+if args.contains("--topic") {
+    let c = NotifyConfig.load()
+    print("""
+    ntfy server: \(c.server)
+    ntfy topic:  \(c.topic)
+
+    On your phone: install the ntfy app, tap +, enter the topic above
+    (server \(c.server)). Or open this link on the phone:
+      \(c.server)/\(c.topic)
+    Keep the topic secret - anyone who knows it can read your alerts.
+    Config file: \(supportDir.path)/config.json
+    """)
+    exit(0)
+}
+
+if args.contains("--register") {
+    print(installAgent() ? "status: running" : "status: FAILED")
+    exit(0)
+}
+
+// Opened by double-click (no flags): make sure the background agent is
+// installed and running, show its status, and quit.
+if !args.contains("--agent") && !args.contains("--test") && !args.contains("--notify-test") && !args.contains("--topic") {
+    app.setActivationPolicy(.regular)
+    let ok = installAgent()
+    let alert = NSAlert()
+    if ok {
+        alert.messageText = "UnlockCam is active"
+        alert.informativeText = """
+        It runs in the background, starts by itself at every login and keeps \
+        running through sleep. Wrong-password photos are sent to your phone.
+
+        Photos: ~/Pictures/UnlockCam
+        """
+    } else {
+        alert.messageText = "UnlockCam could not start"
+        alert.informativeText = "See ~/Library/Logs/UnlockCam.log"
+    }
+    alert.addButton(withTitle: "OK")
+    alert.addButton(withTitle: "Open Photos Folder")
+    NSApp.activate(ignoringOtherApps: true)
+    if alert.runModal() == .alertSecondButtonReturn {
+        try? FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(outputDir)
+    }
+    exit(0)
+}
+
+// ---- Background agent ----
+
+if args.contains("--agent") {
+    // launchd gives bundle agents no log file, so write our own.
+    let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/UnlockCam.log")
+    freopen(logURL.path, "a", stderr)
+}
+app.setActivationPolicy(.accessory)   // no Dock icon
+let camera = Camera()
+camera.requestAccess()
+
+let notifier = Notifier()
+notifier.start()
+
+if args.contains("--notify-test") {
+    // Sends one text-only alert straight to the phone (not via the outbox), then exits.
+    notifier.sendTest { ok in
+        print(ok ? "Test alert sent - check your phone." : "Sending failed - see ~/Library/Logs/UnlockCam.log")
+        exit(ok ? 0 : 1)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 60) { print("Timed out."); exit(1) }
+    app.run()
+}
+if args.contains("--test") {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { camera.snap(event: "test") }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { exit(0) }
+    app.run()
+}
+
+let dnc = DistributedNotificationCenter.default()
+dnc.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { _ in
+    log("screen unlocked"); camera.snap(event: "unlock")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { retryMirror() }
+}
+dnc.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
+    log("screen locked")
+}
+
+FailedAttemptWatcher.killOrphans()
+let watcher = FailedAttemptWatcher { camera.snap(event: "failed") }
+watcher.start()
+
+// After waking from sleep, restart the log watcher so it can't be left stalled.
+NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
+                                                  object: nil, queue: .main) { _ in
+    log("woke from sleep — refreshing watcher"); watcher.restart()
+}
+
+// Make sure our `log stream` child doesn't outlive us.
+for sig in [SIGTERM, SIGINT, SIGHUP] {
+    signal(sig, SIG_IGN)
+    let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+    src.setEventHandler { watcher.stop(); exit(0) }
+    src.resume()
+    signalSources.append(src)
+}
+
+Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in retryMirror() }
+
+// launchd starts the agent right after a successful login.
+DispatchQueue.main.asyncAfter(deadline: .now() + 3) { camera.snap(event: "login") }
+
+log("UnlockCam running; saving to \(outputDir.path)")
+app.run()
