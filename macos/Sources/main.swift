@@ -56,47 +56,90 @@ final class Camera: NSObject, AVCapturePhotoCaptureDelegate {
         }
     }
 
-    private func pickDevice() -> AVCaptureDevice? {
-        // Prefer the built-in camera over virtual ones (OBS etc.)
+    /// Every camera worth trying, best first:
+    ///   1. the one named in config.json "camera" (if set)
+    ///   2. built-in cameras   3. real external webcams   4. iPhone Continuity Camera
+    /// Virtual cameras (OBS, Snap Camera, …) and infrared cameras are skipped —
+    /// they don't show the person's face.
+    static func rankedDevices() -> [AVCaptureDevice] {
         let types: [AVCaptureDevice.DeviceType]
         if #available(macOS 14.0, *) {
             types = [.builtInWideAngleCamera, .external, .continuityCamera]
         } else {
-            types = [.builtInWideAngleCamera]
+            types = [.builtInWideAngleCamera, .externalUnknown]
         }
-        let devices = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video,
-                                                       position: .unspecified).devices
-        return devices.first(where: { $0.deviceType == .builtInWideAngleCamera })
-            ?? devices.first ?? AVCaptureDevice.default(for: .video)
+        let all = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video,
+                                                   position: .unspecified).devices
+        let skip = try! NSRegularExpression(
+            pattern: "virtual|obs|snap camera|manycam|xsplit|ndi|camtwist|mmhmm|\\bir\\b|infrared",
+            options: .caseInsensitive)
+        func isSkipped(_ d: AVCaptureDevice) -> Bool {
+            skip.firstMatch(in: d.localizedName, range: NSRange(d.localizedName.startIndex..., in: d.localizedName)) != nil
+        }
+        let preferredCamera = NotifyConfig.load().camera
+        func rank(_ d: AVCaptureDevice) -> Int {
+            if let want = preferredCamera, !want.isEmpty,
+               d.localizedName.range(of: want, options: .caseInsensitive) != nil { return 0 }
+            if isSkipped(d) { return 9 }
+            if d.deviceType == .builtInWideAngleCamera { return 1 }
+            if #available(macOS 14.0, *), d.deviceType == .continuityCamera { return 3 }
+            return 2
+        }
+        // Keep virtual cameras only if explicitly chosen in config.
+        return all.filter { rank($0) < 9 }.sorted { rank($0) < rank($1) }
     }
+
+    private var candidates: [AVCaptureDevice] = []
+    private var attempt = 0
 
     private func start(event: String, at when: Date) {
         busy = true
+        candidates = Camera.rankedDevices()
+        attempt = 0
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+            generation += 1; log("skip \(event): no camera permission"); finish(generation); return
+        }
+        guard !candidates.isEmpty else {
+            generation += 1; log("skip \(event): no usable camera found"); finish(generation); return
+        }
+        currentEvent = (event, when)
+        tryCamera()
+    }
+
+    /// Tries candidates[attempt]; on any failure moves on to the next camera.
+    private func tryCamera() {
         generation += 1
         let gen = generation
-        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
-            log("skip \(event): no camera permission"); finish(gen); return
+        guard attempt < candidates.count, let (event, _) = currentEvent else {
+            log("all cameras failed"); finish(gen); return
         }
-        guard let device = pickDevice(), let input = try? AVCaptureDeviceInput(device: device) else {
-            log("skip \(event): no camera available"); finish(gen); return
-        }
+        let device = candidates[attempt]
         let s = AVCaptureSession()
         s.sessionPreset = .photo
         let out = AVCapturePhotoOutput()
-        guard s.canAddInput(input), s.canAddOutput(out) else {
-            log("skip \(event): cannot configure session"); finish(gen); return
+        guard let input = try? AVCaptureDeviceInput(device: device), s.canAddInput(input), s.canAddOutput(out) else {
+            log("camera '\(device.localizedName)' unavailable — trying next"); nextCamera(gen); return
         }
         s.addInput(input); s.addOutput(out)
-        session = s; currentOutput = out; currentEvent = (event, when)
+        session = s; currentOutput = out
         s.startRunning()
         queue.asyncAfter(deadline: .now() + warmUpSeconds) {
             guard gen == self.generation else { return }
             out.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
         }
-        // Safety net: never leave the camera on (only affects THIS capture).
-        queue.asyncAfter(deadline: .now() + 10) {
-            if gen == self.generation && self.busy { log("timeout (\(event))"); self.finish(gen) }
+        // Safety net: never leave a camera on (only affects THIS attempt).
+        queue.asyncAfter(deadline: .now() + 8) {
+            if gen == self.generation && self.busy {
+                log("timeout on '\(device.localizedName)' (\(event)) — trying next"); self.nextCamera(gen)
+            }
         }
+    }
+
+    private func nextCamera(_ gen: Int) {
+        guard gen == generation else { return }
+        session?.stopRunning(); session = nil; currentOutput = nil
+        attempt += 1
+        tryCamera()
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto,
@@ -104,11 +147,13 @@ final class Camera: NSObject, AVCapturePhotoCaptureDelegate {
         queue.async {
             guard output === self.currentOutput else { return }   // stale callback
             let gen = self.generation
-            defer { self.finish(gen) }
-            if let error { log("capture error: \(error)"); return }
-            guard let (event, when) = self.currentEvent,
-                  let cg = photo.cgImageRepresentation() else { return }
+            guard error == nil, let (event, when) = self.currentEvent,
+                  let cg = photo.cgImageRepresentation() else {
+                log("capture error: \(error.map { "\($0)" } ?? "no image") — trying next camera")
+                self.nextCamera(gen); return
+            }
             save(stamp(cg, event: event, when: when), event: event, when: when)
+            self.finish(gen)
         }
     }
 
@@ -331,6 +376,21 @@ func installAgent() -> Bool {
     return launchctl(["bootstrap", domain, agentPlistURL.path]) == 0
 }
 
+if args.contains("--list-cameras") {
+    let ranked = Camera.rankedDevices()
+    let all = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera],
+                                               mediaType: .video, position: .unspecified).devices
+    print("Cameras UnlockCam will try, in order:")
+    for (i, d) in ranked.enumerated() { print("  \(i + 1). \(d.localizedName)") }
+    let skipped = all.filter { d in !ranked.contains { $0.uniqueID == d.uniqueID } }
+    if !skipped.isEmpty {
+        print("Skipped (virtual/infrared):")
+        for d in skipped { print("  - \(d.localizedName)") }
+    }
+    print("\nTo force one, add  \"camera\": \"<part of its name>\"  to \(supportDir.path)/config.json")
+    exit(0)
+}
+
 if args.contains("--topic") {
     let c = NotifyConfig.load()
     print("""
@@ -353,7 +413,7 @@ if args.contains("--register") {
 
 // Opened by double-click (no flags): make sure the background agent is
 // installed and running, show its status, and quit.
-if !args.contains("--agent") && !args.contains("--test") && !args.contains("--notify-test") && !args.contains("--topic") {
+if !args.contains("--agent") && !args.contains("--test") && !args.contains("--notify-test") && !args.contains("--topic") && !args.contains("--list-cameras") {
     app.setActivationPolicy(.regular)
     let ok = installAgent()
     let alert = NSAlert()

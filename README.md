@@ -1,11 +1,11 @@
 # UnlockCam 📸
 
-**Takes a photo of whoever types a wrong password on your Mac — and sends it to your phone.**
+**Takes a photo of whoever types a wrong password on your computer — and sends it to your phone.**
 
-UnlockCam runs quietly in the background on macOS. Every time someone types the
-wrong password on the lock screen, it snaps a webcam photo, stamps it with the
-date, time and computer name, and pushes it to your phone as a notification —
-with the Mac's location and a map link.
+Works on **macOS** and **Windows**. UnlockCam runs quietly in the background.
+Every time someone types the wrong password, it snaps a webcam photo, stamps it
+with the date, time and computer name, and pushes it to your phone as a
+notification — with the computer's location and a map link.
 
 ```
 🚨 MacBook: WRONG PASSWORD on the lock screen
@@ -17,204 +17,273 @@ GPS: 45.464211, 9.191383 (accuracy +/- 35 m)
 
 ## Features
 
-- 📷 **Photo on every wrong password** typed on the lock screen
-- 🔓 **Photo on every unlock and login** too (saved locally, no notification)
-- 🕒 **Stamped photos** — date, time, timezone, event, user and computer name
+- 📷 **Photo on every wrong password** at the lock / sign-in screen
+- 🕒 **Stamped photos** — date, time, timezone, event and computer name
 - 📱 **Push alerts to your phone** via [ntfy](https://ntfy.sh) — free, no account
-- 📍 **Location in every alert** — street address + map buttons
-- 📴 **Works offline** — alerts are queued and sent as soon as the Mac is back online
-  (late alerts say so, and show where the Mac is *now*)
-- ♾️ **Always on** — starts at every login, survives sleep, restarts itself if it crashes
-- 🪶 **Tiny** — a single native Swift app, no dependencies, no Dock icon
+- 📍 **Location in every alert** with map buttons
+- 📴 **Works offline** — alerts are queued and sent as soon as the computer is back online
+- 🎥 **Finds the right camera** — prefers the built-in webcam, skips virtual (OBS…)
+  and infrared cameras, falls back to the next camera if one fails, or uses the
+  one you choose
+- ♾️ **Always on** — starts by itself, survives sleep and restarts
 
-## Requirements
+|  | macOS | Windows |
+|---|:-:|:-:|
+| Photo on wrong password | ✅ | ✅ (password and PIN) |
+| Photo on every unlock / login | ✅ | — |
+| Shows which account was tried | — | ✅ |
+| Works at the first sign-in after boot | ❌ with FileVault¹ | ✅ (unless BitLocker pre-boot PIN is on) |
+| Street address in alert | ✅ | coordinates + map link |
+| Built with | Swift (native app) | PowerShell + ffmpeg |
 
-- A Mac with a camera, running **macOS 13 Ventura or newer**
-- **Xcode Command Line Tools** (for the Swift compiler). If you don't have them:
-  ```bash
-  xcode-select --install
-  ```
-- An iPhone or Android phone for alerts (optional)
+¹ See [Good to know](#good-to-know-limitations).
 
-## Install
+---
+
+## Install on macOS
+
+**Needs:** macOS 13 Ventura or newer, and the Xcode Command Line Tools:
+
+```bash
+xcode-select --install
+```
+
+Then:
 
 ```bash
 git clone https://github.com/rKariman/unlockcam.git
-cd unlockcam
+cd unlockcam/macos
 ./install.sh
 ```
 
-The installer builds the app, puts it in `~/Applications/UnlockCam.app` and starts it.
-macOS will then ask for two permissions — **click Allow on both**:
+The installer builds the app into `~/Applications/UnlockCam.app` and starts it.
+macOS then asks for **Camera** and **Location** access — **click Allow on both**.
+(Didn't see the prompts? *System Settings › Privacy & Security › Camera* and
+*Location Services* → turn on **UnlockCam**.)
 
-| Permission | Why |
+It now runs forever in the background — you don't need `install.sh` again unless
+you change the code. If it's ever turned off, double-click **UnlockCam** in
+`~/Applications`.
+
+**Commands** (`UC=~/Applications/UnlockCam.app/Contents/MacOS/UnlockCam`):
+
+| | |
 |---|---|
-| **Camera** | to take the photo |
-| **Location** | to put the Mac's location in the alert (optional — alerts still work without it) |
+| `$UC --topic` | show your ntfy topic |
+| `$UC --notify-test` | send a test alert to your phone |
+| `$UC --list-cameras` | which cameras will be tried, in order |
 
-> Didn't see the prompts? Open **System Settings › Privacy & Security › Camera**
-> (and **Location Services**) and turn on **UnlockCam**.
+**Files:** photos in `~/Pictures/UnlockCam/`, settings in
+`~/Library/Application Support/UnlockCam/config.json`, log in
+`~/Library/Logs/UnlockCam.log`.
 
-That's it — it now runs forever in the background. You never need to run
-`install.sh` again unless you change the code. If it ever gets turned off,
-just **double-click UnlockCam** in `~/Applications` and it re-enables itself.
+**Uninstall:** `./uninstall.sh` (photos are kept).
+
+---
+
+## Install on Windows
+
+> 🧪 **The Windows version is new and not yet widely tested.** If something
+> doesn't work, please [open an issue](https://github.com/rKariman/unlockcam/issues)
+> with the last lines of `C:\ProgramData\UnlockCam\UnlockCam.log`.
+
+**Needs:** Windows 10 or 11, a webcam, and an **administrator** account.
+[ffmpeg](https://ffmpeg.org) is installed automatically with `winget` if you don't have it.
+
+1. [Download the ZIP](https://github.com/rKariman/unlockcam/archive/refs/heads/main.zip)
+   (or `git clone`) and extract it.
+2. Open **PowerShell as administrator** (Start → type *PowerShell* → *Run as administrator*).
+3. Go to the `windows` folder and run the installer:
+
+```powershell
+cd "$HOME\Downloads\unlockcam-main\windows"
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\install.ps1
+```
+
+The installer:
+- copies UnlockCam to `C:\ProgramData\UnlockCam` (locked so only admins can change it)
+- turns on Windows' logging of failed sign-ins (needed to detect them)
+- creates two scheduled tasks under *Task Scheduler › UnlockCam*: one runs on every
+  failed sign-in, one sends queued alerts (every 5 min, at startup and when a
+  network connects)
+- prints your cameras and your ntfy topic
+
+Make sure **Settings › Privacy & security › Camera › "Let desktop apps access your
+camera"** is on. For location in alerts, also turn on **Location**.
+
+**Commands** (admin PowerShell, `$UC = "$env:ProgramData\UnlockCam\UnlockCam.ps1"`):
+
+| | |
+|---|---|
+| `& $UC -Topic` | show your ntfy topic |
+| `& $UC -NotifyTest` | send a test alert to your phone |
+| `& $UC -ListCameras` | which cameras will be tried, in order |
+| `& $UC -Capture Test` | take a test photo (and send it) |
+
+**Files:** everything is in `C:\ProgramData\UnlockCam\` — `Photos\`,
+`config.json`, `UnlockCam.log`, `outbox\` (alerts waiting for internet).
+
+**Uninstall:** `.\uninstall.ps1` in an admin PowerShell (photos are kept; add
+`-DeletePhotos` to remove them too).
+
+---
 
 ## Set up phone alerts (ntfy)
 
 [ntfy](https://ntfy.sh) is a free, open-source push notification service. There's
-no sign-up: your Mac publishes to a secret **topic** (like a private channel name)
-and your phone subscribes to the same topic.
+no sign-up: your computer publishes to a secret **topic** (like a private channel
+name) and your phone subscribes to the same topic. UnlockCam creates a random,
+unguessable topic for you when you install it.
 
-UnlockCam creates a random, unguessable topic for you on first run.
+**1. Get your topic.** The installer prints it. To see it again use the
+`--topic` (Mac) / `-Topic` (Windows) command above. It looks like
+`unlockcam-3f9a1c…` (32 random characters).
 
-**1. Get your topic.** The installer prints it at the end. To see it again:
+**2. Install the ntfy app on your phone:**
+[iPhone](https://apps.apple.com/app/ntfy/id1625396347) ·
+[Android (Google Play)](https://play.google.com/store/apps/details?id=io.heckel.ntfy) ·
+[Android (F-Droid)](https://f-droid.org/packages/io.heckel.ntfy/)
 
-```bash
-~/Applications/UnlockCam.app/Contents/MacOS/UnlockCam --topic
-```
+**3. Subscribe.** In the app tap **+** (*Subscribe to topic*), paste your topic,
+leave the server as `ntfy.sh`, tap **Subscribe**. Allow notifications when asked.
+Wrong-password alerts use the **highest priority**, so they come through loud.
 
-It looks like `unlockcam-3f9a1c…` (32 random characters).
+**4. Send a test alert** with `--notify-test` / `-NotifyTest`. It should arrive in
+a few seconds.
 
-**2. Install the ntfy app on your phone.**
+**5. Try it for real:** lock your computer (Mac: <kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+<kbd>Q</kbd>,
+Windows: <kbd>Win</kbd>+<kbd>L</kbd>), type a wrong password once, then unlock.
+The photo arrives within ~20 seconds (it waits a moment for the best location).
 
-- iPhone: [ntfy on the App Store](https://apps.apple.com/app/ntfy/id1625396347)
-- Android: [ntfy on Google Play](https://play.google.com/store/apps/details?id=io.heckel.ntfy) or [F-Droid](https://f-droid.org/packages/io.heckel.ntfy/)
+> ### ⚠️ Keep your topic secret
+> On the public `ntfy.sh` server **anyone who knows your topic can read your
+> alerts**, including the photos. The random topic can't be guessed — just don't
+> share it. Photos are deleted from ntfy.sh after a few hours.
 
-**3. Subscribe to your topic.** In the app tap **+** (“Subscribe to topic”), paste
-your topic name, leave the server as `ntfy.sh`, and tap **Subscribe**.
+### Using several computers
 
-> 💡 Turn on notifications for the ntfy app when your phone asks. Wrong-password
-> alerts are sent with the **highest priority**, so they come through loud.
-> On iPhone you can also allow ntfy to break through Focus modes.
+Put the **same topic** in each computer's `config.json` to get all alerts in one
+subscription, or keep separate topics and subscribe to each.
 
-**4. Send a test alert:**
+### Optional: your own ntfy server
 
-```bash
-~/Applications/UnlockCam.app/Contents/MacOS/UnlockCam --notify-test
-```
-
-You should get *“Test alert”* on your phone within a few seconds, including your
-Mac's location.
-
-**5. Try it for real:** lock your Mac (<kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+<kbd>Q</kbd>),
-type a wrong password once, then unlock. Your phone gets the photo within ~20
-seconds (it waits a few seconds for the most accurate location).
-
-### ⚠️ Keep your topic secret
-
-On the public `ntfy.sh` server, **anyone who knows your topic name can read your
-alerts** — including the photos. The random topic UnlockCam generates is
-impossible to guess, so just don't share it. Photos you send are deleted from
-ntfy.sh after a few hours.
-
-### Optional: use your own ntfy server
-
-Want the photos to never touch a public server? [Self-host ntfy](https://docs.ntfy.sh/install/)
-(it runs fine on a Raspberry Pi) and point UnlockCam at it by editing
-`~/Library/Application Support/UnlockCam/config.json`:
+Want photos to never touch a public server? [Self-host ntfy](https://docs.ntfy.sh/install/)
+(runs fine on a Raspberry Pi) and set `"server"` in `config.json`:
 
 ```json
 {
-  "server" : "https://ntfy.your-domain.com",
-  "topic" : "unlockcam-3f9a1c…"
+  "server": "https://ntfy.your-domain.com",
+  "topic": "unlockcam-3f9a1c…",
+  "camera": ""
 }
 ```
 
-Then restart UnlockCam:
+Then restart UnlockCam — Mac: `launchctl kickstart -k gui/$(id -u)/io.github.rkariman.unlockcam`;
+Windows: nothing to do, it's read on every run.
 
-```bash
-launchctl kickstart -k gui/$(id -u)/io.github.rkariman.unlockcam
+> iPhone + self-hosted: set `upstream-base-url: "https://ntfy.sh"` in your server
+> config ([details](https://docs.ntfy.sh/config/#ios-instant-notifications)) —
+> only a wake-up ping goes via ntfy.sh, never your photos.
+
+---
+
+## Choosing the camera
+
+Computers often have more than one "camera": the built-in webcam, a USB webcam,
+a phone used as a webcam, virtual cameras from OBS or Snap Camera, and on many
+Windows laptops a separate **infrared camera** for Windows Hello (it only shows
+a dark grey image).
+
+UnlockCam tries them **in this order**, and if one fails or returns a black
+image (closed privacy shutter, camera busy…) it moves on to the next:
+
+1. the camera named in `config.json` → `"camera"` (if you set one)
+2. built-in cameras
+3. other webcams (USB, phone)
+4. *never:* virtual and infrared cameras (unless you name one in the config)
+
+See the order on your computer with `--list-cameras` / `-ListCameras`:
+
+```
+Cameras UnlockCam will try, in order:
+  1. FaceTime HD Camera
+  2. Galaxy A52 Camera
+Skipped (virtual/infrared):
+  - OBS Virtual Camera
 ```
 
-> iPhone note: for instant notifications from a self-hosted server, set
-> `upstream-base-url: "https://ntfy.sh"` in your server config
-> ([details](https://docs.ntfy.sh/config/#ios-instant-notifications)) —
-> only a wake-up ping goes through ntfy.sh, never your photos.
+To force a specific camera, put part of its name in `config.json`, e.g.
+`"camera": "Logitech"`.
 
-## Where things are
-
-| What | Where |
-|---|---|
-| Photos + `captures.csv` index | `~/Pictures/UnlockCam/` |
-| Settings (ntfy server/topic) | `~/Library/Application Support/UnlockCam/config.json` |
-| Alerts waiting for internet | `~/Library/Application Support/UnlockCam/outbox/` |
-| Log | `~/Library/Logs/UnlockCam.log` |
-| The app | `~/Applications/UnlockCam.app` |
-
-Photos are named like `2026-11-28_19-22-20_failed.jpg` — the event is one of
-`failed`, `unlock` or `login`.
+---
 
 ## Good to know (limitations)
 
-- **The very first password after a cold boot can't be caught if FileVault is on.**
-  That screen unlocks the encrypted disk *before macOS starts*, so no app can run
-  there. Waking from sleep or a locked screen — the usual theft situation — works.
-  (Keep FileVault on: it protects your data far more than a photo would.)
-- **The green camera light turns on for ~1 second.** It's hardwired and can't be hidden.
-- **No internet = no instant alert.** A Mac has no SIM card. Alerts are queued and
-  sent the moment it gets online again. For location while offline, turn on
-  **Find My Mac** (System Settings › your name › iCloud › Find My Mac) — it uses
-  Apple's Bluetooth network and also enables Activation Lock.
-- **Location is Wi-Fi based** — Macs have no GPS chip, so expect roughly ±20–60 m.
-  Wi-Fi must be switched on (it doesn't need to be connected).
-- **Unlock photos don't distinguish password, Touch ID or Apple Watch unlocks.**
-- **Rebuilding resets permissions.** Every `./install.sh` produces a new ad-hoc
+- **Mac + FileVault: the very first password after a cold boot can't be caught.**
+  That screen unlocks the encrypted disk *before macOS starts*, so no app can run.
+  Waking from sleep or a locked screen — the usual theft situation — works.
+  Keep FileVault on anyway: it protects your data far more than a photo would.
+  (Windows doesn't have this problem unless you use a BitLocker pre-boot PIN.)
+- **The camera light turns on for about a second.** It's hardwired and can't be hidden.
+- **No internet = no instant alert.** Laptops have no SIM card. Alerts are queued
+  and sent the moment the computer is online again — late alerts say so and show
+  where the computer is *now*. For tracking while offline, turn on **Find My Mac**
+  / **Find my device** (Windows).
+- **Location is Wi-Fi based** on most laptops (no GPS chip) — expect roughly
+  ±20–60 m. Wi-Fi must be switched on (it doesn't need to be connected).
+- **Windows: picture passwords / fingerprint / face failures** may not be logged
+  as failed sign-ins, so they may not trigger a photo. Passwords and PINs do.
+- **Mac: rebuilding resets permissions.** Each `./install.sh` makes a new ad-hoc
   signed build, so macOS may ask for Camera/Location again. Just click Allow.
 
 ## Troubleshooting
 
-**No photos at all** — check the log: `tail -20 ~/Library/Logs/UnlockCam.log`.
-If it says `no camera permission`, enable UnlockCam under
-*Privacy & Security › Camera*. If the permission seems stuck, reset it and re-run
-the installer:
+**macOS**
+- Log: `tail -20 ~/Library/Logs/UnlockCam.log`
+- `no camera permission` → *Privacy & Security › Camera* → enable UnlockCam. If stuck:
+  `tccutil reset Camera io.github.rkariman.unlockcam && ./install.sh`
+- Is it running? `launchctl print gui/$(id -u)/io.github.rkariman.unlockcam | grep state`
 
-```bash
-tccutil reset Camera io.github.rkariman.unlockcam
-./install.sh
-```
+**Windows**
+- Log: `Get-Content $env:ProgramData\UnlockCam\UnlockCam.log -Tail 20` (admin PowerShell)
+- Test the camera on its own: `& $UC -Capture Test`
+- No photo but the log says *failed sign-in detected* → check camera privacy
+  settings and `-ListCameras`.
+- Nothing in the log at all → check the tasks exist in *Task Scheduler › UnlockCam*
+  and that failed sign-ins appear in *Event Viewer › Windows Logs › Security*
+  (event ID **4625**).
 
-**Is it running?**
-
-```bash
-launchctl print gui/$(id -u)/io.github.rkariman.unlockcam | grep state
-```
-
-**No phone alert** — run `--notify-test` (above). If that works but real alerts
-don't arrive, look for `alert sent` / `alert send failed` in the log, and check
-the `outbox` folder for queued alerts.
-
-## Uninstall
-
-```bash
-./uninstall.sh
-```
-
-Your photos in `~/Pictures/UnlockCam` are kept. The script prints the command to
-also delete settings and queued alerts.
+**Both:** no phone alert → run the notify test. If that works but real alerts
+don't arrive, look for `alert sent` / `alert send failed` in the log and check
+the `outbox` folder.
 
 ## How it works
 
-- A per-user **LaunchAgent** starts the app at login with `KeepAlive`, so launchd
-  restarts it if it ever exits.
-- **Wrong passwords** are detected by streaming the unified log for the lock
-  screen's own `authFailWithMessage` event from `loginwindow` (other auth-failure
-  messages also fire during normal unlocks, so they're ignored).
-- **Unlocks** come from the `com.apple.screenIsUnlocked` distributed notification.
-- Photos are taken with **AVFoundation** after a ~1 s warm-up so exposure settles.
-  They're first written to the app's own folder (macOS can block writes to
-  `~/Pictures` while the screen is locked) and copied to `~/Pictures` afterwards.
-- Alerts go into an **on-disk outbox** that's flushed whenever the network comes
-  up (`NWPathMonitor`), every minute, and right after a new alert. Each alert
-  grabs a fresh **CoreLocation** fix and reverse-geocodes it to a street address.
+**macOS** (`macos/Sources`, Swift)
+- A per-user LaunchAgent starts the app at login with `KeepAlive`.
+- Wrong passwords: streams the unified log for the lock screen's own
+  `authFailWithMessage` event from `loginwindow`.
+- Unlocks: the `com.apple.screenIsUnlocked` notification.
+- Photos via AVFoundation; written to the app's own folder first (macOS can block
+  `~/Pictures` while locked), then copied to `~/Pictures`.
+- Location via CoreLocation + reverse geocoding.
 
-All the code is in two files: [`Sources/main.swift`](Sources/main.swift) and
-[`Sources/Notifier.swift`](Sources/Notifier.swift).
+**Windows** (`windows/UnlockCam.ps1`, PowerShell)
+- A scheduled task (as SYSTEM) triggers on Security event **4625**; only
+  interactive, unlock and cached sign-ins (logon types 2, 7, 11) count, so network
+  / RDP brute-force noise is ignored.
+- Photos via ffmpeg (DirectShow), stamped with System.Drawing.
+- Location via the Windows Location API.
+
+**Both:** alerts go into an on-disk **outbox** that's flushed when the network
+comes up, periodically, and right after a new alert.
 
 ## Use it responsibly
 
-UnlockCam is meant for **your own Mac**. If other people use your computer, let
-them know it takes photos — recording people without their knowledge can be
-illegal where you live.
+UnlockCam is meant for **your own computer**. If other people use it, let them
+know it takes photos — recording people without their knowledge can be illegal
+where you live.
 
 ## License
 

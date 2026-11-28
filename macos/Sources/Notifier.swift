@@ -21,6 +21,8 @@ let supportDir = FileManager.default.homeDirectoryForCurrentUser
 struct NotifyConfig: Codable {
     var server: String
     var topic: String
+    /// Optional: part of a camera's name to always use first (see --list-cameras).
+    var camera: String? = nil
 
     static func load() -> NotifyConfig {
         let url = supportDir.appendingPathComponent("config.json")
