@@ -117,7 +117,7 @@ $gStatus = New-Group 'Status' 84 150
 $form.Controls.Add($gStatus)
 $statusRows = @()
 $rowDefs = @(
-    @{ Key = 'Tasks';    Title = 'Background protection';     Ok = 'On - runs at every sign-in attempt'; Bad = 'Off - click Repair';                 Fix = 'Repair' },
+    @{ Key = 'Tasks';    Title = 'Background protection';     Ok = 'On'; Bad = 'Off - click Repair';                 Fix = 'Repair' },
     @{ Key = 'Audit';    Title = 'Failed sign-in logging';     Ok = 'On';                                Bad = 'Off - needed to detect wrong passwords'; Fix = 'Repair' },
     @{ Key = 'Camera';   Title = 'Camera access';              Ok = 'Allowed for desktop apps';          Bad = 'Blocked in Windows privacy settings';  Fix = 'Open Settings' },
     @{ Key = 'Location'; Title = 'Location (for alerts)';      Ok = 'Allowed';                           Bad = 'Optional - blocked';                   Fix = 'Open Settings' }
