@@ -289,15 +289,21 @@ final class FailedAttemptWatcher {
     // loginwindow logs this exactly when the lock screen rejects a password.
     // (opendirectoryd's "authentication failed" also fires on lock and during
     // normal unlocks, so it gives false positives and is deliberately ignored.)
-    // Each rejection logs this twice ("enter…" and "show…") — the camera's
-    // per-event cooldown collapses them into one photo.
-    private let needles = ["authfailwithmessage"]
+    // Each rejection logs several lines; only the "enter." one is used.
+    //
+    // A finger Touch ID doesn't recognise is reported the same way, right after
+    // an "APEventTouchIDNoMatch" event. Those are ignored: a light touch with
+    // the wrong finger shouldn't take a photo. Only typed passwords count.
+    private static let predicate =
+        "process == \"loginwindow\" AND (eventMessage CONTAINS[c] \"authFailWithMessage\" OR eventMessage CONTAINS \"APEventTouchIDNoMatch\")"
+    private var lastTouchIDMiss = Date.distantPast
+    private var pendingFail: DispatchWorkItem?
 
     // Kill `log stream` watchers left behind by earlier UnlockCam runs.
     static func killOrphans() {
         let k = Process()
         k.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        k.arguments = ["-f", "log stream --style compact --predicate process == \"loginwindow\" AND eventMessage CONTAINS\\[c\\] \"authFailWithMessage\""]
+        k.arguments = ["-f", "log stream --style compact --predicate process == \"loginwindow\""]
         try? k.run(); k.waitUntilExit()
     }
 
@@ -312,30 +318,55 @@ final class FailedAttemptWatcher {
     func start() {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/log")
-        p.arguments = ["stream", "--style", "compact", "--predicate",
-                       "process == \"loginwindow\" AND eventMessage CONTAINS[c] \"authFailWithMessage\""]
+        p.arguments = ["stream", "--style", "compact", "--predicate", Self.predicate]
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
         var buffer = Data()
         pipe.fileHandleForReading.readabilityHandler = { [weak self] fh in
-            guard let self else { return }
-            buffer.append(fh.availableData)
+            guard let self else { fh.readabilityHandler = nil; return }
+            let chunk = fh.availableData
+            // End of stream (the watcher exited, e.g. restarted after wake): stop
+            // reading. Without this the handler fires nonstop with empty data and
+            // pins a CPU core at 100%.
+            if chunk.isEmpty { fh.readabilityHandler = nil; return }
+            buffer.append(chunk)
             while let nl = buffer.firstIndex(of: 0x0A) {
                 let line = String(decoding: buffer[..<nl], as: UTF8.self).lowercased()
                 buffer.removeSubrange(...nl)
                 if ProcessInfo.processInfo.environment["UNLOCKCAM_DEBUG"] != nil { log("logline: \(line)") }
                 if line.hasPrefix("filtering the log data") { continue }   // log stream's own header
-                if self.needles.contains(where: { line.contains($0) }) {
-                    log("failed attempt detected: \(line.prefix(160))")
-                    self.onFail()
-                }
+                DispatchQueue.main.async { self.handle(line) }
             }
         }
         p.terminationHandler = { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.start() } // restart if it dies
         }
         do { try p.run(); proc = p } catch { log("log stream failed: \(error)") }
+    }
+
+    // Called on the main queue with each lowercased log line.
+    private func handle(_ line: String) {
+        if line.contains("apeventtouchidnomatch") {
+            lastTouchIDMiss = Date()
+            if pendingFail != nil { log("ignored: Touch ID didn't recognise the finger") }
+            pendingFail?.cancel(); pendingFail = nil
+            return
+        }
+        guard line.contains("authfailwithmessage"), line.contains("| enter.") else { return }
+        if Date().timeIntervalSince(lastTouchIDMiss) < 2 {
+            log("ignored: Touch ID didn't recognise the finger"); return
+        }
+        // The Touch ID event normally arrives first, but give it a moment in
+        // case the two lines are delivered out of order.
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingFail = nil
+            log("failed attempt detected: \(line.prefix(160))")
+            self.onFail()
+        }
+        pendingFail = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: item)
     }
 }
 
@@ -481,7 +512,7 @@ for sig in [SIGTERM, SIGINT, SIGHUP] {
     signalSources.append(src)
 }
 
-Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in retryMirror() }
+Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { _ in retryMirror() }.tolerance = 60
 
 // launchd starts the agent right after a successful login.
 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { camera.snap(event: "login") }

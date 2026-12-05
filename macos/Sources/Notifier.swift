@@ -70,16 +70,18 @@ final class Notifier: NSObject, CLLocationManagerDelegate {
         try? FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
     }
 
-    /// Starts location updates (Wi-Fi based on a Mac). Safe to call more than once.
+    /// Sets up location and asks for permission. Location is NOT left running:
+    /// keeping Wi-Fi scanning on all the time drains the battery, so obtainFix()
+    /// turns it on only while an alert is being prepared.
     func prepareLocation() {
         DispatchQueue.main.async {
             self.location.delegate = self
             self.location.desiredAccuracy = kCLLocationAccuracyBest
             self.location.distanceFilter = kCLDistanceFilterNone
             self.location.requestAlwaysAuthorization()
-            self.location.startUpdatingLocation()
         }
     }
+    private var activeFixes = 0   // obtainFix calls in progress (main thread only)
 
     func start() {
         prepareLocation()
@@ -91,9 +93,11 @@ final class Notifier: NSObject, CLLocationManagerDelegate {
             if nowOnline { self.queue.asyncAfter(deadline: .now() + 3) { self.flush() } }
         }
         monitor.start(queue: queue)
-        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        // Backup only: alerts are also sent on enqueue and when the network comes up.
+        let t = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             self?.queue.async { self?.flush() }
         }
+        t.tolerance = 60
         log("phone alerts → \(config.server)/\(config.topic)")
     }
 
@@ -110,11 +114,12 @@ final class Notifier: NSObject, CLLocationManagerDelegate {
              .min { $0.horizontalAccuracy < $1.horizontalAccuracy }
     }
 
-    /// Gets the best location we can for an alert: restarts location updates to
-    /// force a fresh Wi-Fi scan, keeps the most accurate reading, stops early once
-    /// it's within 20 m (or after 15 s), then looks up the street address.
+    /// Gets the best location we can for an alert: turns location updates on,
+    /// keeps the most accurate reading, stops early once it's within 20 m (or
+    /// after 15 s), turns location off again, then looks up the street address.
     func obtainFix(_ done: @escaping (CLLocation?, String?) -> Void) {
         DispatchQueue.main.async {
+            self.activeFixes += 1
             self.location.stopUpdatingLocation()
             self.location.startUpdatingLocation()
             let started = Date()
@@ -128,6 +133,8 @@ final class Notifier: NSObject, CLLocationManagerDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: check)
             }
             func finish(_ fix: CLLocation?) {
+                self.activeFixes -= 1
+                if self.activeFixes == 0 { self.location.stopUpdatingLocation() }
                 guard let fix else { return done(nil, nil) }
                 var answered = false
                 let reply: (String?) -> Void = { addr in
@@ -150,7 +157,6 @@ final class Notifier: NSObject, CLLocationManagerDelegate {
     func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {}
     func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
         log("location permission: \(m.authorizationStatus.rawValue)")
-        if m.authorizationStatus == .authorizedAlways { m.startUpdatingLocation() }
     }
 
     // MARK: outbox

@@ -274,7 +274,9 @@ the `outbox` folder.
 **macOS** (`macos/Sources`, Swift)
 - A per-user LaunchAgent starts the app at login with `KeepAlive`.
 - Wrong passwords: streams the unified log for the lock screen's own
-  `authFailWithMessage` event from `loginwindow`.
+  `authFailWithMessage` event from `loginwindow`. Touch ID mismatches (a wrong
+  or unenrolled finger) log the same event right after `APEventTouchIDNoMatch`,
+  so those are skipped: only typed passwords take a photo.
 - Unlocks: the `com.apple.screenIsUnlocked` notification.
 - Photos via AVFoundation; written to the app's own folder first (macOS can block
   `~/Pictures` while locked), then copied to `~/Pictures`.
